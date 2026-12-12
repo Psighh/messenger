@@ -111,6 +111,12 @@
                     <div class="messages-empty hidden" id="messagesEmpty"><p>Сообщений пока нет. Напишите первым!</p></div>
                 </div>
 
+                <div class="broadcast-filter-bar hidden" id="broadcastFilterBar" role="tablist" aria-label="Фильтр рассылок">
+                    <button type="button" class="broadcast-filter-btn active" data-broadcast-scope="university" role="tab" aria-selected="true">Для всех</button>
+                    <button type="button" class="broadcast-filter-btn" data-broadcast-scope="department" role="tab" aria-selected="false">Для кафедры</button>
+                    <button type="button" class="broadcast-filter-btn" data-broadcast-scope="group" role="tab" aria-selected="false">Для группы</button>
+                </div>
+
                 <div class="composer" id="composer">
                     <button type="button" class="composer-icon-btn" id="attachBtn" title="Прикрепить файл (скоро)" aria-label="Прикрепить файл">
                         <svg viewBox="0 0 24 24" fill="none"><path d="m8.5 12.5 6.7-6.7a4 4 0 0 1 5.7 5.7l-9.2 9.2a6 6 0 0 1-8.5-8.5l9-9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" /></svg>

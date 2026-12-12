@@ -39,6 +39,7 @@ const state = {
     activeChatId: null,
     messages: {},
     broadcast: [],
+    broadcastScope: 'university',
     departments: [],
     groups: [],
     search: '',
@@ -96,6 +97,7 @@ const el = {
     emojiPicker: $('emojiPicker'),
     messages: $('messages'),
     messagesEmpty: $('messagesEmpty'),
+    broadcastFilterBar: $('broadcastFilterBar'),
     composer: $('composer'),
     messageInput: $('messageInput'),
     sendBtn: $('sendBtn'),
@@ -183,6 +185,21 @@ function formatTime(iso) {
     return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
+function formatBroadcastDateTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    const datePart = d.toLocaleDateString('ru-RU', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+    });
+    const timePart = d.toLocaleTimeString('ru-RU', {
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+    return `${datePart}, ${timePart}`;
+}
+
 function formatOnlineStatus(iso) {
     if (!iso) return 'был(а) давно';
     const d = new Date(iso);
@@ -258,6 +275,18 @@ function syncBroadcastControls() {
         const showInHeader = allowed && state.activeChatId === 'broadcast';
         el.headerCreateBroadcastBtn.classList.toggle('hidden', !showInHeader);
     }
+}
+
+function syncBroadcastFilterUI() {
+    const isBroadcast = state.activeChatId === 'broadcast';
+    el.broadcastFilterBar?.classList.toggle('hidden', !isBroadcast);
+    if (!isBroadcast || !el.broadcastFilterBar) return;
+
+    el.broadcastFilterBar.querySelectorAll('[data-broadcast-scope]').forEach((btn) => {
+        const active = btn.dataset.broadcastScope === state.broadcastScope;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+    });
 }
 
 function applyUser() {
@@ -382,6 +411,8 @@ async function submitBroadcastForm(e) {
         if (state.activeChatId !== 'broadcast') {
             await openChat('broadcast');
         } else {
+            state.broadcastScope = scope;
+            syncBroadcastFilterUI();
             renderMessages({ forceScroll: true });
             renderChatList();
         }
@@ -490,6 +521,7 @@ async function openChat(chatId) {
 
     if (chatId === 'broadcast') {
         stopMessagePolling();
+        state.broadcastScope = 'university';
         el.chatPlaceholder.classList.add('hidden');
         el.chatActive.classList.remove('hidden');
         el.chatAvatar.textContent = '📢';
@@ -500,6 +532,7 @@ async function openChat(chatId) {
         if (el.chatMenu) el.chatMenu.classList.add('hidden');
         if (el.chatMenuToggle) el.chatMenuToggle.setAttribute('aria-expanded', 'false');
         el.composer.style.display = 'none';
+        syncBroadcastFilterUI();
         syncBroadcastControls();
 
         for (const b of state.broadcast) {
@@ -530,6 +563,7 @@ async function openChat(chatId) {
     if (el.chatMenu) el.chatMenu.classList.add('hidden');
     if (el.chatMenuToggle) el.chatMenuToggle.setAttribute('aria-expanded', 'false');
     el.composer.style.display = '';
+    el.broadcastFilterBar?.classList.add('hidden');
     syncBroadcastControls();
     chat.unread = 0;
 
@@ -544,6 +578,7 @@ async function openChat(chatId) {
 function closeChat() {
     stopMessagePolling();
     state.activeChatId = null;
+    el.broadcastFilterBar?.classList.add('hidden');
     syncBroadcastControls();
     el.chatActive.classList.add('hidden');
     el.chatPlaceholder.classList.remove('hidden');
@@ -553,8 +588,12 @@ function closeChat() {
 
 function renderMessages({ forceScroll = false } = {}) {
     const chatId = state.activeChatId;
+    const filteredBroadcasts = chatId === 'broadcast'
+        ? state.broadcast.filter((b) => (b.scope || 'university') === state.broadcastScope)
+        : [];
+
     const list = chatId === 'broadcast'
-        ? state.broadcast.map(b => ({
+        ? filteredBroadcasts.map(b => ({
             id: b.id,
             senderId: b.senderId ?? 'sender',
             senderName: b.senderName || (b.senderRole === 'admin' ? 'Администратор' : 'Преподаватель'),
@@ -569,7 +608,10 @@ function renderMessages({ forceScroll = false } = {}) {
     const wasAtBottom = forceScroll || (prevScrollHeight - prevScrollTop - el.messages.clientHeight < 120);
 
     if (!list.length) {
-        el.messages.innerHTML = '<div class="messages-empty"><p>Сообщений пока нет. Напишите первым!</p></div>';
+        const emptyText = chatId === 'broadcast'
+            ? 'В этом разделе рассылок пока нет.'
+            : 'Сообщений пока нет. Напишите первым!';
+        el.messages.innerHTML = `<div class="messages-empty"><p>${emptyText}</p></div>`;
         return;
     }
 
@@ -580,6 +622,7 @@ function renderMessages({ forceScroll = false } = {}) {
             : (mine ? '' : (m.senderName || ''));
         const cls = m.isBroadcast ? 'broadcast' : (mine ? 'out' : 'in');
         const text = escapeHtml(m.text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+        const stamp = m.isBroadcast ? formatBroadcastDateTime(m.createdAt) : formatTime(m.createdAt);
         const ticks = m.isRead ? '✓✓' : '✓';
         const tickTitle = m.isRead ? 'Прочитано' : 'Отправлено (не прочитано)';
         return `
@@ -587,7 +630,7 @@ function renderMessages({ forceScroll = false } = {}) {
         ${author ? `<span class="message-author">${escapeHtml(author)}</span>` : ''}
         <div class="message-bubble">${text}</div>
         <span class="message-time">
-          ${formatTime(m.createdAt)}
+          ${stamp}
           ${mine && !m.isBroadcast ? `<span class="message-ticks" title="${tickTitle}">${ticks}</span>` : ''}
         </span>
       </div>`;
@@ -1158,6 +1201,16 @@ function bindEvents() {
     el.pinnedBroadcast.addEventListener('click', () => openChat('broadcast'));
     el.pinnedBroadcast.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat('broadcast'); }
+    });
+
+    el.broadcastFilterBar?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-broadcast-scope]');
+        if (!btn) return;
+        const nextScope = btn.dataset.broadcastScope;
+        if (!nextScope || nextScope === state.broadcastScope) return;
+        state.broadcastScope = nextScope;
+        syncBroadcastFilterUI();
+        renderMessages({ forceScroll: true });
     });
 
     el.createBroadcastBtn?.addEventListener('click', (e) => {
