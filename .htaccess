@@ -1,0 +1,11 @@
+RewriteEngine On
+
+# 1. Если запрашиваемый файл или папка существует в public/, отдаем напрямую
+RewriteCond %{DOCUMENT_ROOT}/$1 -f [OR]
+RewriteCond %{DOCUMENT_ROOT}/$1 -d
+RewriteRule ^(.*)$ public/$1 [L]
+
+# 2. Всё остальное перенаправляем на index.php
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^(.*)$ public/index.php [L,QSA]
