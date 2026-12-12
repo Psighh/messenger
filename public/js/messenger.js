@@ -39,6 +39,8 @@ const state = {
     activeChatId: null,
     messages: {},
     broadcast: [],
+    departments: [],
+    groups: [],
     search: '',
     selectedUserProfile: null,
     selectedMessageIdForDelete: null,
@@ -71,6 +73,8 @@ const el = {
     broadcastTime: $('broadcastTime'),
     broadcastPreview: $('broadcastPreview'),
     broadcastUnread: $('broadcastUnread'),
+    createBroadcastBtn: $('createBroadcastBtn'),
+    headerCreateBroadcastBtn: $('headerCreateBroadcastBtn'),
     chatItems: $('chatItems'),
     chatListEmpty: $('chatListEmpty'),
     chatListPanel: $('chatListPanel'),
@@ -95,6 +99,19 @@ const el = {
     composer: $('composer'),
     messageInput: $('messageInput'),
     sendBtn: $('sendBtn'),
+
+    createBroadcastOverlay: $('createBroadcastOverlay'),
+    createBroadcastClose: $('createBroadcastClose'),
+    createBroadcastCancel: $('createBroadcastCancel'),
+    createBroadcastForm: $('createBroadcastForm'),
+    broadcastScope: $('broadcastScope'),
+    broadcastGroupField: $('broadcastGroupField'),
+    broadcastGroupSelect: $('broadcastGroupSelect'),
+    broadcastDeptField: $('broadcastDeptField'),
+    broadcastDeptSelect: $('broadcastDeptSelect'),
+    broadcastTitleInput: $('broadcastTitleInput'),
+    broadcastTextInput: $('broadcastTextInput'),
+    createBroadcastSubmit: $('createBroadcastSubmit'),
 
     settingsOverlay: $('settingsOverlay'),
     settingsClose: $('settingsClose'),
@@ -149,6 +166,10 @@ function initials(name) {
 
 function roleLabel(role) {
     return ({ student: 'Студент', teacher: 'Преподаватель', admin: 'Администратор' })[role] || role;
+}
+
+function canCreateBroadcast() {
+    return ['teacher', 'admin'].includes(state.me?.role);
 }
 
 function formatTime(iso) {
@@ -219,12 +240,23 @@ function saveSettings() {
 }
 
 /* =========================================================
-   ПРОФИЛЬ И ДОСТУП В АДМИНКУ
+   ПРОФИЛЬ И ДОСТУПЫ
    ========================================================= */
 function syncAdminAccess() {
     const isAdmin = state.me?.role === 'admin';
     if (el.adminSection) {
         el.adminSection.classList.toggle('hidden', !isAdmin);
+    }
+}
+
+function syncBroadcastControls() {
+    const allowed = canCreateBroadcast();
+    if (el.createBroadcastBtn) {
+        el.createBroadcastBtn.classList.toggle('hidden', !allowed);
+    }
+    if (el.headerCreateBroadcastBtn) {
+        const showInHeader = allowed && state.activeChatId === 'broadcast';
+        el.headerCreateBroadcastBtn.classList.toggle('hidden', !showInHeader);
     }
 }
 
@@ -240,6 +272,125 @@ function applyUser() {
     el.settingsRole.textContent = roleLabel(me.role);
     el.settingsStatus.value = me.status || '';
     syncAdminAccess();
+    syncBroadcastControls();
+}
+
+/* =========================================================
+   СОЗДАНИЕ РАССЫЛКИ
+   ========================================================= */
+async function ensureBroadcastTargetsLoaded() {
+    try {
+        if (!state.departments.length) {
+            state.departments = (await api.getDepartments()) || [];
+        }
+    } catch {
+        state.departments = [];
+    }
+
+    try {
+        if (!state.groups.length) {
+            state.groups = (await api.getGroups()) || [];
+        }
+    } catch {
+        state.groups = [];
+    }
+
+    if (el.broadcastGroupSelect) {
+        const currentVal = el.broadcastGroupSelect.value;
+        el.broadcastGroupSelect.innerHTML = '<option value="">Выберите группу...</option>' +
+            state.groups.map(g => `<option value="${g.id}">${escapeHtml(g.name)}</option>`).join('');
+        if (currentVal) el.broadcastGroupSelect.value = currentVal;
+        if (!el.broadcastGroupSelect.value && state.groups.length === 1) {
+            el.broadcastGroupSelect.value = String(state.groups[0].id);
+        }
+    }
+
+    if (el.broadcastDeptSelect) {
+        const currentDeptVal = el.broadcastDeptSelect.value;
+        el.broadcastDeptSelect.innerHTML = '<option value="">Выберите кафедру...</option>' +
+            state.departments.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
+        if (currentDeptVal) {
+            el.broadcastDeptSelect.value = currentDeptVal;
+        } else if (state.me?.department_id) {
+            el.broadcastDeptSelect.value = String(state.me.department_id);
+        }
+    }
+}
+
+function updateBroadcastScopeFields() {
+    const scope = el.broadcastScope?.value || 'group';
+    el.broadcastGroupField?.classList.toggle('hidden', scope !== 'group');
+    el.broadcastDeptField?.classList.toggle('hidden', scope !== 'department');
+}
+
+async function openCreateBroadcastModal() {
+    if (!canCreateBroadcast()) {
+        toast('Отправлять рассылки могут только преподаватели и администраторы', 'error');
+        return;
+    }
+    el.createBroadcastForm?.reset();
+    if (el.broadcastScope) el.broadcastScope.value = 'group';
+    await ensureBroadcastTargetsLoaded();
+    updateBroadcastScopeFields();
+    el.createBroadcastOverlay?.classList.remove('hidden');
+    el.broadcastTitleInput?.focus();
+}
+
+function closeCreateBroadcastModal() {
+    el.createBroadcastOverlay?.classList.add('hidden');
+}
+
+async function submitBroadcastForm(e) {
+    e.preventDefault();
+    if (!canCreateBroadcast()) return;
+
+    const scope = el.broadcastScope?.value || 'group';
+    const title = (el.broadcastTitleInput?.value || '').trim();
+    const text = (el.broadcastTextInput?.value || '').trim();
+    const groupId = Number(el.broadcastGroupSelect?.value || 0) || null;
+    const departmentId = Number(el.broadcastDeptSelect?.value || 0) || null;
+
+    if (!title) {
+        toast('Введите тему рассылки', 'error');
+        return;
+    }
+    if (!text) {
+        toast('Введите сообщение рассылки', 'error');
+        return;
+    }
+    if (scope === 'group' && !groupId) {
+        toast('Выберите группу для рассылки', 'error');
+        return;
+    }
+    if (scope === 'department' && !departmentId) {
+        toast('Выберите кафедру для рассылки', 'error');
+        return;
+    }
+
+    if (el.createBroadcastSubmit) el.createBroadcastSubmit.disabled = true;
+    try {
+        const created = await api.createBroadcast({
+            scope,
+            groupId: scope === 'group' ? groupId : null,
+            departmentId: scope === 'department' ? departmentId : null,
+            title,
+            text,
+        });
+
+        closeCreateBroadcastModal();
+        await syncSidebarData();
+        if (state.activeChatId !== 'broadcast') {
+            await openChat('broadcast');
+        } else {
+            renderMessages({ forceScroll: true });
+            renderChatList();
+        }
+        toast(created ? 'Рассылка отправлена' : 'Рассылка создана');
+    } catch (err) {
+        toast(err.message || 'Не удалось отправить рассылку', 'error');
+    } finally {
+        if (el.createBroadcastSubmit) el.createBroadcastSubmit.disabled = false;
+    }
 }
 
 /* =========================================================
@@ -250,14 +401,15 @@ function renderChatList() {
 
     const lastBc = state.broadcast[0];
     el.broadcastPreview.textContent = lastBc
-        ? lastBc.title || lastBc.text
-        : 'Уведомления от администрации';
+        ? (lastBc.senderName ? `${lastBc.senderName}: ` : '') + (lastBc.title || lastBc.text)
+        : 'Уведомления и рассылки';
     el.broadcastTime.textContent = lastBc ? formatTime(lastBc.createdAt) : '';
 
     const unreadBc = state.broadcast.filter(b => !b.read).length;
     el.broadcastUnread.textContent = unreadBc;
     el.broadcastUnread.classList.toggle('hidden', unreadBc === 0);
     el.pinnedBroadcast.classList.toggle('active', state.activeChatId === 'broadcast');
+    syncBroadcastControls();
 
     const chats = state.chats.filter(c =>
         !q || c.name.toLowerCase().includes(q)
@@ -343,11 +495,12 @@ async function openChat(chatId) {
         el.chatAvatar.textContent = '📢';
         el.chatAvatar.classList.add('broadcast-avatar');
         el.chatName.textContent = 'Рассылки';
-        el.chatStatus.textContent = 'Уведомления от администрации';
+        el.chatStatus.textContent = 'Рассылки университета, кафедр и групп';
         if (el.chatMenuToggle) el.chatMenuToggle.style.display = 'none';
         if (el.chatMenu) el.chatMenu.classList.add('hidden');
         if (el.chatMenuToggle) el.chatMenuToggle.setAttribute('aria-expanded', 'false');
         el.composer.style.display = 'none';
+        syncBroadcastControls();
 
         for (const b of state.broadcast) {
             if (!b.read) {
@@ -377,6 +530,7 @@ async function openChat(chatId) {
     if (el.chatMenu) el.chatMenu.classList.add('hidden');
     if (el.chatMenuToggle) el.chatMenuToggle.setAttribute('aria-expanded', 'false');
     el.composer.style.display = '';
+    syncBroadcastControls();
     chat.unread = 0;
 
     renderMessages({ forceScroll: true });
@@ -390,6 +544,7 @@ async function openChat(chatId) {
 function closeChat() {
     stopMessagePolling();
     state.activeChatId = null;
+    syncBroadcastControls();
     el.chatActive.classList.add('hidden');
     el.chatPlaceholder.classList.remove('hidden');
     document.body.classList.remove('chat-open');
@@ -401,8 +556,8 @@ function renderMessages({ forceScroll = false } = {}) {
     const list = chatId === 'broadcast'
         ? state.broadcast.map(b => ({
             id: b.id,
-            senderId: 'admin',
-            senderName: 'Администратор',
+            senderId: b.senderId ?? 'sender',
+            senderName: b.senderName || (b.senderRole === 'admin' ? 'Администратор' : 'Преподаватель'),
             text: `${b.title ? `**${b.title}**\n` : ''}${b.text}`,
             createdAt: b.createdAt,
             isBroadcast: true,
@@ -421,7 +576,7 @@ function renderMessages({ forceScroll = false } = {}) {
     el.messages.innerHTML = list.map(m => {
         const mine = m.senderId === state.me?.id;
         const author = m.isBroadcast
-            ? 'Администратор'
+            ? (m.senderName || 'Преподаватель')
             : (mine ? '' : (m.senderName || ''));
         const cls = m.isBroadcast ? 'broadcast' : (mine ? 'out' : 'in');
         const text = escapeHtml(m.text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
@@ -438,13 +593,15 @@ function renderMessages({ forceScroll = false } = {}) {
       </div>`;
     }).join('');
 
-    el.messages.querySelectorAll('.message').forEach(elMsg => {
-        elMsg.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            const msgId = Number(elMsg.dataset.messageId);
-            openDeleteMessageModal(msgId);
+    if (!list[0]?.isBroadcast) {
+        el.messages.querySelectorAll('.message').forEach(elMsg => {
+            elMsg.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                const msgId = Number(elMsg.dataset.messageId);
+                openDeleteMessageModal(msgId);
+            });
         });
-    });
+    }
 
     if (wasAtBottom) {
         el.messages.scrollTop = el.messages.scrollHeight;
@@ -619,7 +776,7 @@ const MOCK_DB = {
         ]
     },
     broadcasts: [
-        { id: 1, title: 'Изменение расписания', text: 'Завтра пары начнутся в 9:00.', scope: 'university', createdAt: new Date(Date.now() - 600e3).toISOString(), read: false },
+        { id: 1, senderId: 10, senderName: 'Сидоров Пётр', title: 'Изменение расписания', text: 'Завтра пары начнутся в 9:00.', scope: 'group', createdAt: new Date(Date.now() - 600e3).toISOString(), read: false },
     ],
 };
 
@@ -671,6 +828,28 @@ const api = {
     async getBroadcasts() {
         if (USE_MOCK) return mockBroadcasts();
         return request('/broadcasts/inbox');
+    },
+    async createBroadcast(payload) {
+        if (USE_MOCK) {
+            const item = {
+                id: Date.now(),
+                senderId: state.me?.id || 1,
+                senderName: state.me?.name || 'Преподаватель',
+                title: payload.title,
+                text: payload.text,
+                scope: payload.scope,
+                departmentId: payload.departmentId || null,
+                groupId: payload.groupId || null,
+                createdAt: new Date().toISOString(),
+                read: true,
+            };
+            MOCK_DB.broadcasts.unshift(item);
+            return item;
+        }
+        return request('/broadcasts', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
     },
     async getMessages(chatId) {
         if (USE_MOCK) return mockMessages(chatId);
@@ -981,6 +1160,23 @@ function bindEvents() {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openChat('broadcast'); }
     });
 
+    el.createBroadcastBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openCreateBroadcastModal();
+    });
+
+    el.headerCreateBroadcastBtn?.addEventListener('click', () => {
+        openCreateBroadcastModal();
+    });
+
+    el.broadcastScope?.addEventListener('change', updateBroadcastScopeFields);
+    el.createBroadcastForm?.addEventListener('submit', submitBroadcastForm);
+    el.createBroadcastClose?.addEventListener('click', closeCreateBroadcastModal);
+    el.createBroadcastCancel?.addEventListener('click', closeCreateBroadcastModal);
+    el.createBroadcastOverlay?.addEventListener('click', (e) => {
+        if (e.target === el.createBroadcastOverlay) closeCreateBroadcastModal();
+    });
+
     el.backBtn.addEventListener('click', closeChat);
 
     el.sendBtn.addEventListener('click', sendMessage);
@@ -1087,6 +1283,7 @@ function bindEvents() {
             closeChatMenu();
             if (el.emojiPicker) el.emojiPicker.classList.add('hidden');
             if (el.emojiBtn) el.emojiBtn.setAttribute('aria-expanded', 'false');
+            if (el.createBroadcastOverlay && !el.createBroadcastOverlay.classList.contains('hidden')) closeCreateBroadcastModal();
             if (!el.settingsOverlay.classList.contains('hidden')) closeSettings();
             if (!el.infoOverlay.classList.contains('hidden')) el.infoOverlay.classList.add('hidden');
             if (!el.searchOverlay?.classList.contains('hidden')) closeSearchModal();

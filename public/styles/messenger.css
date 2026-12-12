@@ -393,6 +393,34 @@ button {
         box-shadow: 0 8px 22px rgba(89, 59, 218, .2);
     }
 
+.broadcast-create-btn {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 28px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 17px;
+    font-weight: 700;
+}
+
+    .broadcast-create-btn:hover {
+        border-color: var(--primary);
+        background: var(--primary);
+        color: #fff;
+    }
+
+.pinned-broadcast.active .broadcast-create-btn {
+    border-color: rgba(255, 255, 255, .28);
+    background: rgba(255, 255, 255, .16);
+    color: #fff;
+}
+
+    .pinned-broadcast.active .broadcast-create-btn:hover {
+        background: rgba(255, 255, 255, .28);
+    }
+
 .broadcast-avatar {
     background: linear-gradient(145deg, #ffad54, #ee6c4e);
     color: #fff;
@@ -684,7 +712,7 @@ button {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 8px;
 }
 
 .menu-trigger {
@@ -843,6 +871,7 @@ button {
 .message.broadcast {
     align-self: stretch;
     max-width: 100%;
+    cursor: default;
 }
 
 .message-author {
@@ -1210,7 +1239,8 @@ button {
     }
 
     .form-field input[type="text"],
-    .form-field select {
+    .form-field select,
+    .modal-textarea {
         width: 100%;
         min-height: 41px;
         padding: 9px 12px;
@@ -1223,16 +1253,27 @@ button {
         transition: border-color var(--transition), box-shadow var(--transition);
     }
 
-        .form-field input[type="text"]:focus,
-        .form-field select:focus {
-            border-color: var(--primary);
-            box-shadow: 0 0 0 3px var(--primary-glow);
-        }
+.modal-textarea {
+    min-height: 96px;
+    resize: vertical;
+}
 
-        .form-field select option {
-            background: var(--surface);
-            color: var(--text);
-        }
+    .form-field input[type="text"]:focus,
+    .form-field select:focus,
+    .modal-textarea:focus {
+        border-color: var(--primary);
+        box-shadow: 0 0 0 3px var(--primary-glow);
+    }
+
+.form-field select option {
+    background: var(--surface);
+    color: var(--text);
+}
+
+.broadcast-modal-actions {
+    justify-content: flex-end;
+    margin-top: 16px;
+}
 
 .theme-selector {
     display: grid;

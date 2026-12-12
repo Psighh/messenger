@@ -58,6 +58,7 @@
                     </div>
                     <span class="chat-item-preview" id="broadcastPreview">Уведомления от администрации</span>
                 </div>
+                <button type="button" class="icon-btn broadcast-create-btn hidden" id="createBroadcastBtn" title="Создать рассылку" aria-label="Создать рассылку">+</button>
                 <span class="unread-badge hidden" id="broadcastUnread">0</span>
             </div>
 
@@ -91,6 +92,7 @@
                     </div>
 
                     <div class="chat-header-actions" id="chatHeaderActions">
+                        <button type="button" class="btn-primary hidden" id="headerCreateBroadcastBtn">+ Создать рассылку</button>
                         <button class="icon-btn menu-trigger" id="chatMenuToggle" title="Действия чата" aria-label="Действия чата" aria-expanded="false">⋯</button>
                         <div class="chat-menu hidden" id="chatMenu" role="menu">
                             <button type="button" class="chat-menu-item" id="chatInfoBtn" role="menuitem">
@@ -137,6 +139,52 @@
                 </div>
             </div>
         </main>
+    </div>
+
+    <!-- Создание рассылки -->
+    <div class="modal-overlay hidden" id="createBroadcastOverlay">
+        <div class="modal">
+            <div class="modal-header">
+                <h2>Создать рассылку</h2>
+                <button class="modal-close" id="createBroadcastClose" aria-label="Закрыть">✕</button>
+            </div>
+            <div class="modal-body">
+                <form id="createBroadcastForm">
+                    <div class="form-field">
+                        <label for="broadcastScope">Кому отправить</label>
+                        <select id="broadcastScope">
+                            <option value="group">Моим группам / выбранной группе</option>
+                            <option value="department">Кафедре</option>
+                            <option value="university">Всему университету</option>
+                        </select>
+                    </div>
+                    <div class="form-field" id="broadcastGroupField">
+                        <label for="broadcastGroupSelect">Группа</label>
+                        <select id="broadcastGroupSelect">
+                            <option value="">Выберите группу...</option>
+                        </select>
+                    </div>
+                    <div class="form-field hidden" id="broadcastDeptField">
+                        <label for="broadcastDeptSelect">Кафедра</label>
+                        <select id="broadcastDeptSelect">
+                            <option value="">Выберите кафедру...</option>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label for="broadcastTitleInput">Тема рассылки</label>
+                        <input type="text" id="broadcastTitleInput" placeholder="Например: Перенос занятия" maxlength="200" required />
+                    </div>
+                    <div class="form-field">
+                        <label for="broadcastTextInput">Сообщение</label>
+                        <textarea id="broadcastTextInput" class="modal-textarea" placeholder="Введите текст рассылки..." rows="4" maxlength="4000" required></textarea>
+                    </div>
+                    <div class="settings-footer-actions broadcast-modal-actions">
+                        <button type="button" class="btn-secondary" id="createBroadcastCancel">Отмена</button>
+                        <button type="submit" class="btn-primary" id="createBroadcastSubmit">Отправить рассылку</button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
 
     <!-- Настройки -->

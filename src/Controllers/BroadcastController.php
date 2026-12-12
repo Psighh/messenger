@@ -7,42 +7,68 @@ class BroadcastController
     {
         Auth::requireAdmin();
         $rows = Database::get()->query(
-            'SELECT b.*, 
+            'SELECT b.*,
+                    u.name AS sender_name,
+                    u.role AS sender_role,
                     (SELECT COUNT(*) FROM broadcast_reads r WHERE r.broadcast_id = b.id) AS reads_count
-             FROM broadcasts b ORDER BY b.created_at DESC'
+             FROM broadcasts b
+             LEFT JOIN users u ON u.id = b.admin_id
+             ORDER BY b.created_at DESC'
         )->fetchAll();
         Response::json(array_map([$this, 'format'], $rows));
     }
 
-    /** Отправка из админки */
+    /** Отправка из админки или мессенджера (админ и преподаватель) */
     public function store(): void
     {
-        $admin = Auth::requireAdmin();
+        $user = Auth::requireUser();
+        if (!in_array($user['role'] ?? '', ['admin', 'teacher'], true)) {
+            Response::error('Недостаточно прав для отправки рассылки', 403);
+        }
+
         $data = $this->jsonBody();
         $title = trim($data['title'] ?? '');
         $text  = trim($data['text'] ?? '');
         $scope = $data['scope'] ?? 'university';
 
-        if (!$title) Response::error('Введите заголовок');
-        if (!$text)  Response::error('Введите текст');
+        if (!$title) Response::error('Введите тему рассылки');
+        if (!$text)  Response::error('Введите сообщение рассылки');
         if (!in_array($scope, ['university', 'department', 'group'], true)) {
-            Response::error('Недопустимый уровень');
+            Response::error('Недопустимый уровень рассылки');
         }
-        
-        $departmentId = ($scope === 'university') ? null : ((int)($data['departmentId'] ?? 0) ?: null);
-        $groupId      = ($scope === 'group') ? ((int)($data['groupId'] ?? 0) ?: null) : null;
 
-        if ($scope === 'department' && !$departmentId) Response::error('Выберите кафедру');
-        if ($scope === 'group' && !$groupId)           Response::error('Выберите группу');
+        $departmentId = null;
+        $groupId = null;
+
+        if ($scope === 'department') {
+            $departmentId = (int)($data['departmentId'] ?? 0) ?: (int)($user['department_id'] ?? 0) ?: null;
+            if (!$departmentId) Response::error('Выберите кафедру');
+        } elseif ($scope === 'group') {
+            $groupId = (int)($data['groupId'] ?? 0) ?: null;
+            if (!$groupId) Response::error('Выберите группу');
+
+            $stmtGroup = Database::get()->prepare('SELECT department_id FROM `groups` WHERE id = ?');
+            $stmtGroup->execute([$groupId]);
+            $groupRow = $stmtGroup->fetch();
+            if (!$groupRow) Response::error('Группа не найдена');
+            $departmentId = $groupRow['department_id'] !== null ? (int)$groupRow['department_id'] : null;
+        }
 
         $stmt = Database::get()->prepare(
             'INSERT INTO broadcasts (admin_id, title, text, scope, department_id, group_id)
              VALUES (?, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$admin['id'], $title, $text, $scope, $departmentId, $groupId]);
+        $stmt->execute([(int)$user['id'], $title, $text, $scope, $departmentId, $groupId]);
         $id = (int)Database::get()->lastInsertId();
 
-        $stmt = Database::get()->prepare('SELECT * FROM broadcasts WHERE id = ?');
+        $stmt = Database::get()->prepare(
+            'SELECT b.*,
+                    u.name AS sender_name,
+                    u.role AS sender_role
+             FROM broadcasts b
+             LEFT JOIN users u ON u.id = b.admin_id
+             WHERE b.id = ?'
+        );
         $stmt->execute([$id]);
         $row = $stmt->fetch();
 
@@ -66,24 +92,33 @@ class BroadcastController
         $role = $user['role'];
 
         if ($role === 'admin') {
-            $sql = 'SELECT b.*, 
+            $sql = 'SELECT b.*,
+                    u.name AS sender_name,
+                    u.role AS sender_role,
                     (SELECT COUNT(*) FROM broadcast_reads r WHERE r.broadcast_id = b.id AND r.user_id = ?) AS is_read
-                    FROM broadcasts b ORDER BY b.created_at DESC';
+                    FROM broadcasts b
+                    LEFT JOIN users u ON u.id = b.admin_id
+                    ORDER BY b.created_at DESC';
             $stmt = Database::get()->prepare($sql);
             $stmt->execute([$user['id']]);
         } else {
-            $sql = 'SELECT b.*, 
+            $sql = 'SELECT b.*,
+                    u.name AS sender_name,
+                    u.role AS sender_role,
                     (SELECT COUNT(*) FROM broadcast_reads r WHERE r.broadcast_id = b.id AND r.user_id = ?) AS is_read
                     FROM broadcasts b
+                    LEFT JOIN users u ON u.id = b.admin_id
                     WHERE b.scope = "university"
                        OR (b.scope = "department" AND b.department_id = ?)
                        OR (b.scope = "group" AND b.group_id = ?)
+                       OR b.admin_id = ?
                     ORDER BY b.created_at DESC';
             $stmt = Database::get()->prepare($sql);
             $stmt->execute([
                 $user['id'],
                 $user['department_id'] ?? 0,
                 $user['group_id'] ?? 0,
+                $user['id'],
             ]);
         }
 
@@ -108,8 +143,16 @@ class BroadcastController
 
     private function format(array $r): array
     {
+        $senderName = trim((string)($r['sender_name'] ?? ''));
+        if ($senderName === '') {
+            $senderName = (($r['sender_role'] ?? '') === 'admin') ? 'Администратор' : 'Преподаватель';
+        }
+
         return [
             'id' => (int)$r['id'],
+            'senderId' => isset($r['admin_id']) ? (int)$r['admin_id'] : null,
+            'senderName' => $senderName,
+            'senderRole' => $r['sender_role'] ?? null,
             'title' => $r['title'],
             'text' => $r['text'],
             'scope' => $r['scope'],
