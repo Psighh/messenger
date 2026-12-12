@@ -1,10 +1,14 @@
 'use strict';
 
 /* ====== КОНФИГ ====== */
-const API_BASE = '/api';        // ← поменяй на свой backend
-const USE_MOCK = false;            // ← false, когда бэкенд готов
+const API_BASE = '/api';
+const USE_MOCK = false;
 const TOKEN_KEY = 'em_token';
 const USER_KEY = 'em_user';
+
+const POLL_MESSAGES_MS = 2000; // обновление открытого чата
+const POLL_SIDEBAR_MS = 5000; // обновление списка чатов и рассылок
+const POLL_PING_MS = 60000; // пинг статуса «в сети»
 
 /* ====== AUTH ====== */
 function getToken() { return localStorage.getItem(TOKEN_KEY); }
@@ -31,13 +35,19 @@ function requireAuth() {
 /* ====== STATE ====== */
 const state = {
     me: null,
-    chats: [],                 // [{id, type:'user'|'group', name, avatar, role, status, lastMessage, lastTime, unread, departmentName, groupName, peerUpdatedAt}]
-    activeChatId: null,        // 'broadcast' | число
-    messages: {},              // chatId -> [{id, senderId, text, createdAt, isRead, isBroadcast}]
-    broadcast: [],             // уведомления
+    chats: [],
+    activeChatId: null,
+    messages: {},
+    broadcast: [],
     search: '',
     selectedUserProfile: null,
     selectedMessageIdForDelete: null,
+    isSending: false,
+    timers: {
+        messages: null,
+        sidebar: null,
+        ping: null,
+    },
     settings: {
         theme: 'dark',
         status: '',
@@ -51,7 +61,6 @@ const state = {
 /* ====== DOM ====== */
 const $ = (id) => document.getElementById(id);
 const el = {
-    // sidebar
     userChip: $('userChip'),
     myAvatar: $('myAvatar'),
     myName: $('myName'),
@@ -66,7 +75,6 @@ const el = {
     chatListEmpty: $('chatListEmpty'),
     chatListPanel: $('chatListPanel'),
 
-    // chat panel
     chatPanel: $('chatPanel'),
     chatPlaceholder: $('chatPlaceholder'),
     chatActive: $('chatActive'),
@@ -88,7 +96,6 @@ const el = {
     messageInput: $('messageInput'),
     sendBtn: $('sendBtn'),
 
-    // settings
     settingsOverlay: $('settingsOverlay'),
     settingsClose: $('settingsClose'),
     settingsCancel: $('settingsCancel'),
@@ -103,7 +110,6 @@ const el = {
     quietFrom: $('quietFrom'),
     quietTo: $('quietTo'),
 
-    // info
     infoOverlay: $('infoOverlay'),
     infoClose: $('infoClose'),
     infoAvatar: $('infoAvatar'),
@@ -114,7 +120,6 @@ const el = {
     infoGroup: $('infoGroup'),
     infoAbout: $('infoAbout'),
 
-    // toast
     toastContainer: $('toastContainer'),
 };
 
@@ -180,6 +185,14 @@ function isQuietHours() {
     return cur >= from || cur < to;
 }
 
+function messagesSignature(list) {
+    return list.map(m => `${m.id}:${m.text}:${m.isRead ? 1 : 0}`).join('|');
+}
+
+function chatsSignature(list) {
+    return list.map(c => `${c.id}:${c.lastMessage}:${c.lastTime}:${c.unread}:${c.peerUpdatedAt}:${c.status}`).join('|');
+}
+
 /* =========================================================
    ТЕМА
    ========================================================= */
@@ -243,7 +256,7 @@ function renderChatList() {
     el.chatItems.innerHTML = chats.map(c => {
         const last = c.lastMessage || '';
         const time = c.lastTime ? formatTime(c.lastTime) : '';
-        const unread = c.unread || 0;
+        const unread = (c.id === state.activeChatId) ? 0 : (c.unread || 0);
         return `
       <div class="chat-item ${state.activeChatId === c.id ? 'active' : ''}" data-chat-id="${c.id}" role="button" tabindex="0">
         <div class="avatar">${escapeHtml(initials(c.name))}</div>
@@ -264,10 +277,58 @@ function renderChatList() {
 /* =========================================================
    РЕНДЕР: АКТИВНЫЙ ЧАТ
    ========================================================= */
-function openChat(chatId) {
+function stopMessagePolling() {
+    if (state.timers.messages) {
+        clearInterval(state.timers.messages);
+        state.timers.messages = null;
+    }
+}
+
+function startMessagePolling(chatId) {
+    stopMessagePolling();
+    if (!chatId || chatId === 'broadcast') return;
+
+    state.timers.messages = setInterval(async () => {
+        if (document.hidden) return;
+        if (state.activeChatId !== chatId || state.isSending) return;
+        await syncActiveChat(chatId);
+    }, POLL_MESSAGES_MS);
+}
+
+async function syncActiveChat(chatId) {
+    if (!chatId || chatId === 'broadcast') return;
+
+    const prevList = state.messages[chatId] || [];
+    const prevSig = messagesSignature(prevList);
+    const wasNearBottom = (el.messages.scrollHeight - el.messages.scrollTop - el.messages.clientHeight) < 120;
+
+    try {
+        const freshList = await api.getMessages(chatId);
+        if (state.activeChatId !== chatId) return;
+
+        const nextSig = messagesSignature(freshList);
+        state.messages[chatId] = freshList;
+
+        // Обновляем онлайн-статус собеседника из актуального списка чатов
+        const chat = state.chats.find(c => c.id === chatId);
+        if (chat) {
+            chat.unread = 0;
+            el.chatStatus.textContent = formatOnlineStatus(chat.peerUpdatedAt);
+        }
+
+        if (prevSig !== nextSig) {
+            renderMessages({ forceScroll: wasNearBottom || prevList.length === 0 });
+        }
+    } catch {
+        // Тихо игнорируем кратковременные сетевые сбои при фоновом опросе
+    }
+}
+
+async function openChat(chatId) {
     state.activeChatId = chatId;
 
     if (chatId === 'broadcast') {
+        stopMessagePolling();
         el.chatPlaceholder.classList.add('hidden');
         el.chatActive.classList.remove('hidden');
         el.chatAvatar.textContent = '📢';
@@ -279,16 +340,16 @@ function openChat(chatId) {
         if (el.chatMenuToggle) el.chatMenuToggle.setAttribute('aria-expanded', 'false');
         el.composer.style.display = 'none';
 
-        state.broadcast.forEach(async b => {
+        for (const b of state.broadcast) {
             if (!b.read) {
                 b.read = true;
                 try {
                     await api.markBroadcastRead(b.id);
                 } catch { }
             }
-        });
+        }
 
-        renderMessages();
+        renderMessages({ forceScroll: true });
         renderChatList();
         document.body.classList.add('chat-open');
         return;
@@ -308,12 +369,17 @@ function openChat(chatId) {
     if (el.chatMenuToggle) el.chatMenuToggle.setAttribute('aria-expanded', 'false');
     el.composer.style.display = '';
     chat.unread = 0;
-    renderMessages();
+
+    renderMessages({ forceScroll: true });
     renderChatList();
     document.body.classList.add('chat-open');
+
+    await syncActiveChat(chatId);
+    startMessagePolling(chatId);
 }
 
 function closeChat() {
+    stopMessagePolling();
     state.activeChatId = null;
     el.chatActive.classList.add('hidden');
     el.chatPlaceholder.classList.remove('hidden');
@@ -321,7 +387,7 @@ function closeChat() {
     renderChatList();
 }
 
-function renderMessages() {
+function renderMessages({ forceScroll = false } = {}) {
     const chatId = state.activeChatId;
     const list = chatId === 'broadcast'
         ? state.broadcast.map(b => ({
@@ -333,6 +399,10 @@ function renderMessages() {
             isBroadcast: true,
         }))
         : (state.messages[chatId] || []);
+
+    const prevScrollTop = el.messages.scrollTop;
+    const prevScrollHeight = el.messages.scrollHeight;
+    const wasAtBottom = forceScroll || (prevScrollHeight - prevScrollTop - el.messages.clientHeight < 120);
 
     if (!list.length) {
         el.messages.innerHTML = '<div class="messages-empty"><p>Сообщений пока нет. Напишите первым!</p></div>';
@@ -359,7 +429,6 @@ function renderMessages() {
       </div>`;
     }).join('');
 
-    // Клик правой кнопкой или долгое нажатие для удаления сообщения
     el.messages.querySelectorAll('.message').forEach(elMsg => {
         elMsg.addEventListener('contextmenu', (e) => {
             e.preventDefault();
@@ -368,7 +437,11 @@ function renderMessages() {
         });
     });
 
-    el.messages.scrollTop = el.messages.scrollHeight;
+    if (wasAtBottom) {
+        el.messages.scrollTop = el.messages.scrollHeight;
+    } else {
+        el.messages.scrollTop = prevScrollTop;
+    }
 }
 
 /* =========================================================
@@ -385,11 +458,11 @@ async function deleteSelectedMessage(scope) {
     try {
         await api.deleteMessage(msgId, scope);
         $('deleteMessageOverlay').classList.add('hidden');
-        // Удаляем локально из state
         for (const cid in state.messages) {
             state.messages[cid] = state.messages[cid].filter(m => m.id !== msgId);
         }
         renderMessages();
+        await syncSidebarData();
         toast('Сообщение удалено');
     } catch (err) {
         toast(err.message || 'Ошибка удаления сообщения', 'error');
@@ -405,27 +478,32 @@ async function sendMessage() {
     if (!state.activeChatId || state.activeChatId === 'broadcast') return;
 
     const chatId = state.activeChatId;
+    const tempId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
     el.messageInput.value = '';
     el.messageInput.style.height = 'auto';
     if (el.emojiPicker) el.emojiPicker.classList.add('hidden');
     if (el.emojiBtn) el.emojiBtn.setAttribute('aria-expanded', 'false');
 
     const optimistic = {
-        id: Date.now(),
+        id: tempId,
         senderId: state.me.id,
         senderName: state.me.name,
         text,
         createdAt: new Date().toISOString(),
         isRead: false,
     };
+
+    state.isSending = true;
     (state.messages[chatId] = state.messages[chatId] || []).push(optimistic);
-    renderMessages();
+    renderMessages({ forceScroll: true });
 
     try {
         const saved = await api.sendMessage(chatId, text);
-        const arr = state.messages[chatId];
-        const idx = arr.findIndex(m => m.id === optimistic.id);
+        const arr = state.messages[chatId] || [];
+        const idx = arr.findIndex(m => m.id === tempId);
         if (idx !== -1 && saved) arr[idx] = saved;
+        renderMessages({ forceScroll: true });
 
         const chat = state.chats.find(c => c.id === chatId);
         if (chat) {
@@ -434,7 +512,11 @@ async function sendMessage() {
         }
         renderChatList();
     } catch (err) {
+        state.messages[chatId] = (state.messages[chatId] || []).filter(m => m.id !== tempId);
+        renderMessages();
         toast(err.message || 'Не удалось отправить сообщение', 'error');
+    } finally {
+        state.isSending = false;
     }
 }
 
@@ -486,7 +568,6 @@ function saveSettingsFromUI() {
     toast('Настройки сохранены');
 }
 
-/* Закрытие контекстного меню действий чата */
 function closeChatMenu() {
     if (el.chatMenu) el.chatMenu.classList.add('hidden');
     if (el.chatMenuToggle) el.chatMenuToggle.setAttribute('aria-expanded', 'false');
@@ -515,7 +596,7 @@ function openChatInfo() {
 }
 
 /* =========================================================
-   API-СЛОЙ (mock + реальный backend)
+   API-СЛОЙ
    ========================================================= */
 const MOCK_DB = {
     chats: [
@@ -569,6 +650,10 @@ async function request(path, options = {}) {
 }
 
 const api = {
+    async ping() {
+        if (USE_MOCK) return true;
+        return request('/me/ping', { method: 'POST' });
+    },
     async getChats() {
         if (USE_MOCK) return mockChats();
         return request('/chats');
@@ -626,20 +711,71 @@ const api = {
 };
 
 /* =========================================================
-   ЗАГРУЗКА ДАННЫХ
+   ЗАГРУЗКА И ФОНОВАЯ СИНХРОНИЗАЦИЯ
    ========================================================= */
+async function syncSidebarData() {
+    const prevSig = chatsSignature(state.chats) + '||' + JSON.stringify(state.broadcast);
+    const [chats, broadcasts] = await Promise.all([
+        api.getChats(),
+        api.getBroadcasts(),
+    ]);
+
+    const nextChats = (chats || []).map(c => {
+        if (c.id === state.activeChatId) return { ...c, unread: 0 };
+        return c;
+    });
+    const nextBroadcasts = broadcasts || [];
+    const nextSig = chatsSignature(nextChats) + '||' + JSON.stringify(nextBroadcasts);
+
+    state.chats = nextChats;
+    state.broadcast = nextBroadcasts;
+
+    if (prevSig !== nextSig) {
+        renderChatList();
+        if (state.activeChatId && state.activeChatId !== 'broadcast') {
+            const active = state.chats.find(c => c.id === state.activeChatId);
+            if (active) el.chatStatus.textContent = formatOnlineStatus(active.peerUpdatedAt);
+        } else if (state.activeChatId === 'broadcast') {
+            renderMessages();
+        }
+    }
+}
+
 async function loadData() {
     try {
-        const [chats, broadcasts] = await Promise.all([
-            api.getChats(),
-            api.getBroadcasts(),
-        ]);
-        state.chats = chats || [];
-        state.broadcast = broadcasts || [];
-        renderChatList();
+        await syncSidebarData();
     } catch (err) {
         toast(err.message || 'Не удалось загрузить чаты', 'error');
     }
+}
+
+function startBackgroundPolling() {
+    if (state.timers.sidebar) clearInterval(state.timers.sidebar);
+    if (state.timers.ping) clearInterval(state.timers.ping);
+
+    state.timers.sidebar = setInterval(async () => {
+        if (document.hidden) return;
+        try {
+            await syncSidebarData();
+        } catch { }
+    }, POLL_SIDEBAR_MS);
+
+    state.timers.ping = setInterval(async () => {
+        if (document.hidden) return;
+        try {
+            await api.ping();
+        } catch { }
+    }, POLL_PING_MS);
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            api.ping().catch(() => { });
+            syncSidebarData().catch(() => { });
+            if (state.activeChatId && state.activeChatId !== 'broadcast') {
+                syncActiveChat(state.activeChatId);
+            }
+        }
+    });
 }
 
 async function ensureMessagesLoaded(chatId) {
@@ -788,7 +924,7 @@ function bindEvents() {
             closeSearchModal();
             await loadData();
             await ensureMessagesLoaded(res.chatId);
-            openChat(res.chatId);
+            await openChat(res.chatId);
         } catch (err) {
             toast(err.message || 'Не удалось начать чат', 'error');
         }
@@ -817,7 +953,6 @@ function bindEvents() {
     $('deleteForMeBtn').addEventListener('click', () => deleteActiveChat('me'));
     $('deleteForAllBtn').addEventListener('click', () => deleteActiveChat('all'));
 
-    // Удаление сообщения модалка
     $('deleteMessageClose').addEventListener('click', () => $('deleteMessageOverlay').classList.add('hidden'));
     $('deleteMessageOverlay').addEventListener('click', (e) => { if (e.target === $('deleteMessageOverlay')) $('deleteMessageOverlay').classList.add('hidden'); });
     $('deleteMessageForMeBtn').addEventListener('click', () => deleteSelectedMessage('me'));
@@ -828,7 +963,7 @@ function bindEvents() {
         if (!item) return;
         const id = Number(item.dataset.chatId);
         await ensureMessagesLoaded(id);
-        openChat(id);
+        await openChat(id);
     });
 
     el.pinnedBroadcast.addEventListener('click', () => openChat('broadcast'));
@@ -901,7 +1036,6 @@ function bindEvents() {
         }
     });
 
-    // Эмодзи вставляются в обычный текст сообщения и отправляются через существующий API.
     if (el.emojiBtn && el.emojiPicker) {
         el.emojiBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -926,7 +1060,6 @@ function bindEvents() {
         });
     }
 
-    // Сервер пока принимает только текст: кнопка скрепки обозначает будущую функцию.
     if (el.attachBtn) {
         el.attachBtn.addEventListener('click', () => {
             toast('Прикрепление файлов пока не подключено на сервере', 'info');
@@ -948,6 +1081,9 @@ function bindEvents() {
     });
 
     $('logoutBtn')?.addEventListener('click', () => {
+        stopMessagePolling();
+        if (state.timers.sidebar) clearInterval(state.timers.sidebar);
+        if (state.timers.ping) clearInterval(state.timers.ping);
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(USER_KEY);
         window.location.href = 'auth.html';
@@ -964,6 +1100,8 @@ async function init() {
     applyUser();
     bindEvents();
     await loadData();
+    api.ping().catch(() => { });
+    startBackgroundPolling();
 }
 
 document.addEventListener('DOMContentLoaded', init);

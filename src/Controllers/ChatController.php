@@ -310,4 +310,12 @@ class ChatController
     {
         return json_decode(file_get_contents('php://input'), true) ?: [];
     }
+
+    public function ping(): void
+    {
+        $me = Auth::requireUser();
+        $stmt = Database::get()->prepare('UPDATE users SET updated_at = NOW() WHERE id = ?');
+        $stmt->execute([$me['id']]);
+        Response::json(['ok' => true]);
+    }
 }

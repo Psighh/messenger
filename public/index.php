@@ -80,6 +80,7 @@ $router->post('/api/chats/start',           [ChatController::class, 'startChat']
 $router->get('/api/chats/{id}/messages',    [ChatController::class, 'messages']);
 $router->post('/api/chats/{id}/messages',   [ChatController::class, 'send']);
 $router->delete('/api/chats/{id}',          [ChatController::class, 'destroyChat']);
+$router->post('/api/me/ping', [ChatController::class, 'ping']);
 
 // --- Messages deletion ---
 $router->delete('/api/messages/{id}',       [ChatController::class, 'deleteMessage']);
