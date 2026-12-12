@@ -109,6 +109,8 @@ const el = {
     notificationsSound: $('notificationsSound'),
     quietFrom: $('quietFrom'),
     quietTo: $('quietTo'),
+    adminSection: $('adminSection'),
+    openAdminBtn: $('openAdminBtn'),
 
     infoOverlay: $('infoOverlay'),
     infoClose: $('infoClose'),
@@ -217,8 +219,15 @@ function saveSettings() {
 }
 
 /* =========================================================
-   ПРОФИЛЬ
+   ПРОФИЛЬ И ДОСТУП В АДМИНКУ
    ========================================================= */
+function syncAdminAccess() {
+    const isAdmin = state.me?.role === 'admin';
+    if (el.adminSection) {
+        el.adminSection.classList.toggle('hidden', !isAdmin);
+    }
+}
+
 function applyUser() {
     const me = state.me;
     if (!me) return;
@@ -230,6 +239,7 @@ function applyUser() {
     el.settingsName.textContent = me.name;
     el.settingsRole.textContent = roleLabel(me.role);
     el.settingsStatus.value = me.status || '';
+    syncAdminAccess();
 }
 
 /* =========================================================
@@ -309,7 +319,6 @@ async function syncActiveChat(chatId) {
         const nextSig = messagesSignature(freshList);
         state.messages[chatId] = freshList;
 
-        // Обновляем онлайн-статус собеседника из актуального списка чатов
         const chat = state.chats.find(c => c.id === chatId);
         if (chat) {
             chat.unread = 0;
@@ -530,6 +539,7 @@ function openSettings() {
         if (userSettings) Object.assign(state.settings, userSettings);
     } catch { }
 
+    syncAdminAccess();
     applyTheme(state.settings.theme);
     el.themeSelector.querySelectorAll('.theme-option').forEach(b =>
         b.classList.toggle('selected', b.dataset.themeChoice === state.settings.theme)
@@ -1002,6 +1012,12 @@ function bindEvents() {
                 quietTo: state.settings.quietTo,
             });
         } catch { }
+    });
+
+    el.openAdminBtn?.addEventListener('click', () => {
+        if (state.me?.role !== 'admin') return;
+        closeSettings();
+        window.location.href = 'admin.html';
     });
 
     el.themeSelector.addEventListener('click', (e) => {
