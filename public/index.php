@@ -88,6 +88,7 @@ $router->delete('/api/messages/{id}',      [ChatController::class, 'deleteMessag
 // --- Profile ---
 $router->put('/api/me/profile',            [UserController::class, 'updateProfile']);
 $router->put('/api/me/notifications',      [UserController::class, 'updateNotifications']);
+$router->put('/api/me/password',           [UserController::class, 'changePassword']); 
 
 // ===== Нормализация URI =====
 $uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?? '/';

@@ -32,6 +32,60 @@ class UserController
         $stmt->execute([$status, $user['id']]);
         Response::json(['ok' => true]);
     }
+    public function changePassword(): void
+    {
+        // 1. Получаем текущего авторизованного пользователя
+        $user = Auth::requireUser();
+        
+        // 2. Получаем данные из запроса
+        $data = $this->jsonBody();
+        $oldPassword = $data['oldPassword'] ?? '';
+        $newPassword = $data['newPassword'] ?? '';
+
+        // 3. Базовая валидация
+        if (empty($oldPassword) || empty($newPassword)) {
+            Response::error('Заполните все поля', 400);
+        }
+
+        if (mb_strlen($newPassword) < 8) {
+            Response::error('Новый пароль должен быть не короче 8 символов', 400);
+        }
+
+        if ($oldPassword === $newPassword) {
+            Response::error('Новый пароль не должен совпадать со старым', 400);
+        }
+
+        try {
+            $db = Database::get();
+
+            // 4. Получаем текущий хеш пароля из БД (используем вашу колонку password_hash)
+            $stmt = $db->prepare('SELECT password_hash FROM users WHERE id = ?');
+            $stmt->execute([$user['id']]);
+            $currentUser = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$currentUser) {
+                Response::error('Пользователь не найден', 404);
+            }
+
+            // 5. Проверяем правильность старого пароля
+            if (!password_verify($oldPassword, $currentUser['password_hash'])) {
+                Response::error('Неверный старый пароль', 400);
+            }
+
+            // 6. Хешируем новый пароль и сохраняем
+            $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
+            
+            $updateStmt = $db->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+            $updateStmt->execute([$newHash, $user['id']]);
+
+            // 7. Возвращаем успех
+            Response::json(['ok' => true, 'message' => 'Пароль успешно обновлен']);
+
+        } catch (Exception $e) {
+            // В идеале здесь нужно логирование $e->getMessage()
+            Response::error('Ошибка сервера при смене пароля', 500);
+        }
+    }
 
     public function updateNotifications(): void
     {

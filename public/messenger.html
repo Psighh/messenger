@@ -202,6 +202,7 @@
                     <h3>Профиль</h3>
                     <div class="settings-profile"><div class="avatar avatar-lg" id="settingsAvatar">U</div><div class="settings-profile-info"><span class="settings-profile-name" id="settingsName">Пользователь</span><span class="settings-profile-role" id="settingsRole">Студент</span></div></div>
                     <div class="form-field"><label for="settingsStatus">Статус «О себе»</label><input type="text" id="settingsStatus" placeholder="Например: На связи до 18:00" maxlength="120" /></div>
+                    <button type="button" class="btn-secondary" id="openChangePasswordBtn" style="margin-top: 10px; width: 100%;">Сменить пароль</button>
                 </section>
                 <section class="settings-section">
                     <h3>Тема оформления</h3>
@@ -274,6 +275,35 @@
         <div class="modal modal-sm">
             <div class="modal-header"><h2>Удаление сообщения</h2><button class="modal-close" id="deleteMessageClose" aria-label="Закрыть">✕</button></div>
             <div class="modal-body modal-confirm"><p>Как вы хотите удалить это сообщение?</p><button type="button" class="btn-secondary" id="deleteMessageForMeBtn">Только у себя</button><button type="button" class="btn-danger" id="deleteMessageForAllBtn">У всех</button></div>
+        </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="changePasswordOverlay">
+        <div class="modal modal-sm">
+            <div class="modal-header">
+                <h2>Смена пароля</h2>
+                <button class="modal-close" id="changePasswordClose" aria-label="Закрыть">✕</button>
+            </div>
+            <div class="modal-body">
+                <form id="changePasswordForm">
+                    <div class="form-field">
+                        <label for="oldPassword">Старый пароль</label>
+                        <input type="password" id="oldPassword" placeholder="Введите текущий пароль" required />
+                    </div>
+                    <div class="form-field">
+                        <label for="newPassword">Новый пароль</label>
+                        <input type="password" id="newPassword" placeholder="Минимум 8 символов" required />
+                    </div>
+                    <div class="form-field">
+                        <label for="confirmNewPassword">Подтвердите новый пароль</label>
+                        <input type="password" id="confirmNewPassword" placeholder="Повторите новый пароль" required />
+                    </div>
+                    <div class="settings-footer-actions">
+                        <button type="button" class="btn-secondary" id="changePasswordCancel">Отмена</button>
+                        <button type="submit" class="btn-primary" id="changePasswordSubmit">Сохранить</button>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 

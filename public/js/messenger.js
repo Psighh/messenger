@@ -141,6 +141,16 @@ const el = {
     infoGroup: $('infoGroup'),
     infoAbout: $('infoAbout'),
 
+    openChangePasswordBtn: $('openChangePasswordBtn'),
+    changePasswordOverlay: $('changePasswordOverlay'),
+    changePasswordClose: $('changePasswordClose'),
+    changePasswordCancel: $('changePasswordCancel'),
+    changePasswordForm: $('changePasswordForm'),
+    oldPassword: $('oldPassword'),
+    newPassword: $('newPassword'),
+    confirmNewPassword: $('confirmNewPassword'),
+    changePasswordSubmit: $('changePasswordSubmit'),
+
     toastContainer: $('toastContainer'),
 };
 
@@ -223,6 +233,111 @@ function isQuietHours() {
     const to = th * 60 + tm;
     if (from <= to) return cur >= from && cur < to;
     return cur >= from || cur < to;
+}
+
+let notifyAudio = null;
+let knownBroadcastIds = null;
+let knownChatLastTimes = null;
+
+function playNotificationSound() {
+    if (!state.settings.notificationsEnabled || !state.settings.notificationsSound || isQuietHours()) {
+        return;
+    }
+    try {
+        if (!notifyAudio) {
+            notifyAudio = new Audio('sounds/uved.mp3');
+            notifyAudio.preload = 'auto';
+        }
+        notifyAudio.currentTime = 0;
+        notifyAudio.play().catch(() => { });
+    } catch { }
+}
+
+async function requestBrowserNotificationPermission() {
+    if (!('Notification' in window)) {
+        toast('Браузер по HTTP не поддерживает системные уведомления — будут работать звуки и оповещения на сайте', 'info');
+        return 'unsupported';
+    }
+    if (Notification.permission === 'granted') return 'granted';
+    if (Notification.permission === 'denied') {
+        toast('Уведомления заблокированы в настройках браузера/телефона', 'error');
+        return 'denied';
+    }
+    try {
+        return await Notification.requestPermission();
+    } catch {
+        return Notification.permission;
+    }
+}
+
+function triggerIncomingAlert(title, body, onClick) {
+    if (!state.settings.notificationsEnabled || isQuietHours()) return;
+
+    playNotificationSound();
+
+    if (document.hidden && !document.title.startsWith('(!) ')) {
+        const baseTitle = document.title;
+        document.title = `(!) ${baseTitle}`;
+        const restoreTitle = () => {
+            if (!document.hidden) {
+                document.title = baseTitle;
+                document.removeEventListener('visibilitychange', restoreTitle);
+            }
+        };
+        document.addEventListener('visibilitychange', restoreTitle);
+    }
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+        try {
+            const n = new Notification(title, {
+                body,
+                silent: !state.settings.notificationsSound,
+            });
+            n.onclick = () => {
+                window.focus();
+                if (onClick) onClick();
+                n.close();
+            };
+            return;
+        } catch { }
+    }
+
+    toast(`${title}: ${body}`, 'info');
+}
+
+function checkNewEventsAndNotify(nextChats, nextBroadcasts) {
+    const currentBcIds = new Set((nextBroadcasts || []).map(b => String(b.id)));
+    const currentChatMap = new Map((nextChats || []).map(c => [String(c.id), c.lastTime || '']));
+
+    if (knownBroadcastIds === null || knownChatLastTimes === null) {
+        knownBroadcastIds = currentBcIds;
+        knownChatLastTimes = currentChatMap;
+        return;
+    }
+
+    for (const b of nextBroadcasts || []) {
+        const idStr = String(b.id);
+        if (!knownBroadcastIds.has(idStr) && !b.read && b.senderId !== state.me?.id) {
+            const heading = b.title ? `Рассылка: ${b.title}` : 'Новая рассылка';
+            triggerIncomingAlert(heading, b.text || 'Пришло новое объявление', () => openChat('broadcast'));
+        }
+    }
+
+    for (const c of nextChats || []) {
+        const idStr = String(c.id);
+        const prevTime = knownChatLastTimes.get(idStr) || '';
+        const nextTime = c.lastTime || '';
+        const hasNewMsg = nextTime && nextTime !== prevTime && (c.unread || 0) > 0 && state.activeChatId !== c.id;
+        if (hasNewMsg) {
+            triggerIncomingAlert(c.name || 'Новое сообщение', c.lastMessage || 'Вам написали сообщение', async () => {
+                await ensureMessagesLoaded(c.id);
+                await openChat(c.id);
+            });
+        }
+    }
+
+    knownBroadcastIds = currentBcIds;
+    knownChatLastTimes = currentChatMap;
 }
 
 function messagesSignature(list) {
@@ -482,7 +597,6 @@ function startMessagePolling(chatId) {
     if (!chatId || chatId === 'broadcast') return;
 
     state.timers.messages = setInterval(async () => {
-        if (document.hidden) return;
         if (state.activeChatId !== chatId || state.isSending) return;
         await syncActiveChat(chatId);
     }, POLL_MESSAGES_MS);
@@ -767,6 +881,10 @@ function saveSettingsFromUI() {
     state.settings.quietFrom = el.quietFrom.value || '22:00';
     state.settings.quietTo = el.quietTo.value || '08:00';
 
+    if (state.settings.notificationsEnabled) {
+        requestBrowserNotificationPermission();
+    }
+
     localStorage.setItem(`em_settings_${userId}`, JSON.stringify(state.settings));
 
     if (state.me) {
@@ -917,6 +1035,13 @@ const api = {
         if (USE_MOCK) return true;
         return request('/me/profile', { method: 'PUT', body: JSON.stringify(payload) });
     },
+    async changePassword(oldPassword, newPassword) {
+        if (USE_MOCK) return true;
+        return request('/me/password', {
+            method: 'PUT',
+            body: JSON.stringify({ oldPassword, newPassword })
+        });
+    },
     async saveNotificationSettings(payload) {
         if (USE_MOCK) return true;
         return request('/me/notifications', { method: 'PUT', body: JSON.stringify(payload) });
@@ -960,6 +1085,7 @@ async function syncSidebarData() {
     const nextSig = chatsSignature(nextChats) + '||' + JSON.stringify(nextBroadcasts);
 
     state.chats = nextChats;
+    checkNewEventsAndNotify(nextChats, nextBroadcasts);
     state.broadcast = nextBroadcasts;
 
     if (prevSig !== nextSig) {
@@ -1330,7 +1456,53 @@ function bindEvents() {
             toast('Прикрепление файлов пока не подключено на сервере', 'info');
         });
     }
+    el.openChangePasswordBtn?.addEventListener('click', () => {
+        el.changePasswordForm.reset();
+        el.changePasswordOverlay.classList.remove('hidden');
+    });
 
+    // Закрытие модалки
+    const closeChangePasswordModal = () => {
+        el.changePasswordOverlay.classList.add('hidden');
+    };
+    el.changePasswordClose.addEventListener('click', closeChangePasswordModal);
+    el.changePasswordCancel.addEventListener('click', closeChangePasswordModal);
+    el.changePasswordOverlay.addEventListener('click', (e) => {
+        if (e.target === el.changePasswordOverlay) closeChangePasswordModal();
+    });
+
+    // Отправка формы
+    el.changePasswordForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const oldPass = el.oldPassword.value;
+        const newPass = el.newPassword.value;
+        const confirmPass = el.confirmNewPassword.value;
+
+        if (newPass.length < 8) {
+            return toast('Новый пароль должен быть не короче 8 символов', 'error');
+        }
+        if (newPass !== confirmPass) {
+            return toast('Новые пароли не совпадают', 'error');
+        }
+        if (oldPass === newPass) {
+            return toast('Новый пароль не должен совпадать со старым', 'error');
+        }
+
+        el.changePasswordSubmit.disabled = true;
+        el.changePasswordSubmit.textContent = 'Сохранение...';
+
+        try {
+            await api.changePassword(oldPass, newPass);
+            toast('Пароль успешно изменен');
+            closeChangePasswordModal();
+            el.changePasswordForm.reset();
+        } catch (err) {
+            toast(err.message || 'Ошибка при смене пароля', 'error');
+        } finally {
+            el.changePasswordSubmit.disabled = false;
+            el.changePasswordSubmit.textContent = 'Сохранить';
+        }
+    });
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeChatMenu();
@@ -1343,6 +1515,7 @@ function bindEvents() {
             if (!el.userProfileOverlay?.classList.contains('hidden')) el.userProfileOverlay.classList.add('hidden');
             if (!el.deleteChatOverlay?.classList.contains('hidden')) el.deleteChatOverlay.classList.add('hidden');
             if (!el.deleteMessageOverlay?.classList.contains('hidden')) $('deleteMessageOverlay').classList.add('hidden');
+            if (!el.changePasswordOverlay.classList.contains('hidden')) closeChangePasswordModal();
         }
     });
 
